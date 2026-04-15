@@ -1,0 +1,53 @@
+name: Daily Andalusia Startup News
+
+on:
+  # GitHub Actions cron corre en UTC. 5:00 Madrid = 03:00 UTC (CEST, verano) o
+  # 04:00 UTC (CET, invierno). Disparamos ambas y el paso "guard" descarta la
+  # ejecución si la hora local no es exactamente 5.
+  schedule:
+    - cron: "0 3 * * *"
+    - cron: "0 4 * * *"
+  workflow_dispatch: {}
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Guard against DST double-run
+        id: guard
+        env:
+          TZ: Europe/Madrid
+        run: |
+          HOUR=$(date +%H)
+          echo "Madrid hour is $HOUR"
+          if [ "${{ github.event_name }}" != "workflow_dispatch" ] && [ "$HOUR" != "05" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Skipping: no son las 05:00 en Europe/Madrid."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Python
+        if: steps.guard.outputs.skip != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        if: steps.guard.outputs.skip != 'true'
+        run: pip install -r requirements.txt
+
+      - name: Publish news to Slack
+        if: steps.guard.outputs.skip != 'true'
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          LINKEDIN_RSS_FEEDS: ${{ secrets.LINKEDIN_RSS_FEEDS }}
+          MAX_ITEMS: "12"
+          LOOKBACK_HOURS: "30"
+          TZ: Europe/Madrid
+        run: python scripts/fetch_andalusia_startup_news.py
